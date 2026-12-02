@@ -9,8 +9,9 @@
 - [x] Bounded network timeouts and categorized HTTP failures
 - [x] Provider-specific connection validation where a model catalogue endpoint exists
 - [ ] Live validation against real credentials for all ten providers
-- [ ] Streaming transport and streaming UI
-- [ ] Multiple named API-key slots per provider
+- [ ] Streaming transport and incremental streaming UI
+- [x] Encrypted named API-key storage primitives per provider
+- [ ] UI to create, select, rename and delete named API-key slots
 - [ ] User-driven drag-and-drop priority ordering
 - [ ] Automated adapter contract tests with mocked provider responses
 - [x] Persisted per-provider latency, last-success and last-error diagnostics
