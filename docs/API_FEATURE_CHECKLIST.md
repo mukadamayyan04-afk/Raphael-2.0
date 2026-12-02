@@ -1,22 +1,24 @@
 # API feature checklist
 
 - [x] Ten dedicated provider registry entries
-- [x] No Universal API provider or universal key slot
-- [x] Provider-specific key creation destinations
+- [x] No Universal API provider, generic key slot, universal priority or universal settings page
+- [x] Independent provider cards with enable/disable controls
+- [x] Provider-specific official Get API Key destinations and documentation links
 - [x] Android Keystore AES-GCM encrypted key storage
-- [x] Provider-specific auth headers and request/response handling
-- [x] Apinex official base URL, Bearer auth, chat schema and models endpoint documented
-- [x] Bounded network timeouts and categorized HTTP failures
-- [x] Provider-specific connection validation where a model catalogue endpoint exists
+- [x] Multiple named key slots per provider: create/save, select, rename and delete
+- [x] Legacy single-key entries remain readable for migration
+- [x] Provider-specific authentication, request bodies, response parsing and endpoint definitions
+- [x] Apinex official base URL, Bearer authentication, chat schema, model-list endpoint and official key destination documented
+- [x] Model selection and model catalogue validation where a documented catalogue endpoint exists
+- [x] Perplexity validation accurately uses a real generation test because no model-list endpoint is configured
+- [x] Bounded network timeouts and categorized HTTP/network failures
+- [x] Automatic routing follows editable priority and skips disabled or keyless providers
+- [x] Provider-only mode never falls back
+- [x] Persisted per-provider latency, last-success and last-error diagnostics
+- [x] Provider routing policy JUnit tests
+- [x] Provider adapter request/response contract tests using documented sample payloads
+- [ ] Live mock-server HTTP contract tests for each provider endpoint
 - [ ] Live validation against real credentials for all ten providers
 - [ ] Streaming transport and incremental streaming UI
-- [x] Encrypted named API-key storage primitives per provider
-- [ ] UI to create, select, rename and delete named API-key slots
-- [ ] User-driven drag-and-drop priority ordering
-- [ ] Automated adapter contract tests with mocked provider responses
-- [x] Persisted per-provider latency, last-success and last-error diagnostics
-- [x] Encrypted named API-key slot storage primitives per provider (legacy default key remains supported)
-- [x] Provider identity chips in the control center
-- [ ] UI for selecting, renaming and deleting named key slots
-- [ ] Streaming transport and incremental streaming UI
-- [ ] Full drag-and-drop priority ordering
+- [ ] Drag-and-drop provider priority ordering (up/down ordering controls are implemented)
+- [ ] Official brand artwork for provider identities (current identity marks are text initials)

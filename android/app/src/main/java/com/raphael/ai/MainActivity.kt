@@ -113,10 +113,9 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                         if (text.isEmpty() || busy) return@Button
                         busy = true; notice = "Sending…"
                         scope.launch {
-                            val enabled = configs.filterValues { it.enabled }.keys.sortedBy { configs[it]?.priority ?: it.ordinal }
-                            val candidates = if (onlySelected) listOf(selected).filter { configs[it]?.enabled == true } else {
-                                (listOf(selected) + enabled.filter { it != selected }).distinct()
-                            }
+                            // Automatic mode always respects the configured provider priority.
+                            // The selected-provider-only switch is the explicit no-fallback path.
+                            val candidates = providerCandidates(configs, selected, onlySelected)
                             var response: ProviderResult? = null
                             var used: Provider? = null
                             var last = if (candidates.isEmpty()) "Selected provider is disabled. Enable it in API Center." else "No enabled provider with a saved API key."
@@ -162,6 +161,10 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                         var models by remember(provider) { mutableStateOf(emptyList<String>()) }
                         var modelMenu by remember(provider) { mutableStateOf(false) }
                         var working by remember(provider) { mutableStateOf(false) }
+                        var slotName by remember(provider) { mutableStateOf(vault.activeName(provider) ?: "default") }
+                        var activeSlot by remember(provider) { mutableStateOf(vault.activeName(provider).orEmpty()) }
+                        var slots by remember(provider) { mutableStateOf(vault.listNamed(provider)) }
+                        var slotMenu by remember(provider) { mutableStateOf(false) }
                         val config = configs[provider] ?: ProviderConfig(model = provider.defaultModel)
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(18.dp)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -178,11 +181,31 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                                     }
                                     Switch(checked = config.enabled, onCheckedChange = { on -> configs = configs + (provider to config.copy(enabled = on, status = if (on) "Enabled" else "Disabled")) })
                                 }
-                                OutlinedTextField(value = keyText, onValueChange = { keyText = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (config.hasKey) "Replace saved API key" else "API key") }, visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), trailingIcon = { IconButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Show or hide key") } })
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(value = slotName, onValueChange = { slotName = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Key slot name") })
+                                    Box {
+                                        OutlinedButton(onClick = { slotMenu = true }) { Text("Slots (${slots.size})") }
+                                        DropdownMenu(expanded = slotMenu, onDismissRequest = { slotMenu = false }) {
+                                            slots.forEach { name -> DropdownMenuItem(text = { Text(name) }, onClick = {
+                                                runCatching { vault.setActiveNamed(provider, name) }
+                                                activeSlot = name; slotName = name; slotMenu = false
+                                                configs = configs + (provider to config.copy(hasKey = vault.get(provider) != null, status = "Active key slot: $name"))
+                                            }) }
+                                        }
+                                    }
+                                }
+                                if (activeSlot.isNotBlank()) {
+                                    TextButton(onClick = {
+                                        runCatching { vault.renameNamed(provider, activeSlot, slotName) }
+                                            .onSuccess { activeSlot = vault.activeName(provider).orEmpty(); slots = vault.listNamed(provider); slotName = activeSlot; configs = configs + (provider to config.copy(status = "Key slot renamed to '$activeSlot'")) }
+                                            .onFailure { configs = configs + (provider to config.copy(status = "Rename failed", lastError = it.message ?: "Could not rename slot")) }
+                                    }, enabled = slotName.isNotBlank() && slotName != activeSlot) { Text("Rename active slot") }
+                                }
+                                OutlinedTextField(value = keyText, onValueChange = { keyText = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (config.hasKey) "Replace key in selected slot" else "API key") }, visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), trailingIcon = { IconButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Show or hide key") } })
                                 OutlinedTextField(value = config.model, onValueChange = { configs = configs + (provider to config.copy(model = it)) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Selected model ID") }, placeholder = { Text("Load models or enter documented ID") })
                                 Box {
                                     OutlinedButton(onClick = {
-                                        val key = vault.get(provider) ?: keyText.trim()
+                                        val key = keyText.trim().ifBlank { vault.get(provider).orEmpty() }
                                         if (key.isBlank()) configs = configs + (provider to config.copy(status = "Add an API key first"))
                                         else {
                                             working = true
@@ -191,7 +214,7 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                                                 working = false
                                                 if (result.isSuccess) {
                                                     models = result.getOrDefault(emptyList())
-                                                    configs = configs + (provider to config.copy(hasKey = vault.get(provider) != null || keyText.isNotBlank(), status = "Key accepted • ${models.size} model(s) available", lastError = ""))
+                                                    configs = configs + (provider to config.copy(hasKey = vault.get(provider) != null, status = if (keyText.isNotBlank()) "Key accepted • not saved • ${models.size} model(s) available" else "Key accepted • ${models.size} model(s) available", lastError = ""))
                                                     if (models.isNotEmpty()) modelMenu = true
                                                 } else {
                                                     val error = result.exceptionOrNull()?.message ?: "Validation failed"
@@ -199,7 +222,7 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                                                 }
                                             }
                                         }
-                                    }, enabled = !working) { Text(if (working) "Checking…" else "Validate key / Load models") }
+                                    }, enabled = !working && provider.modelsUrl != null) { Text(if (working) "Checking…" else "Validate key / Load models") }
                                     DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
                                         models.take(60).forEach { id ->
                                             DropdownMenuItem(text = { Text(id) }, onClick = {
@@ -212,12 +235,16 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Button(onClick = {
                                         if (keyText.isNotBlank()) {
-                                            vault.save(provider, keyText.trim()); keyText = ""
-                                            configs = configs + (provider to config.copy(hasKey = true, status = "Key saved — validate before use", lastError = ""))
+                                            runCatching { vault.saveNamed(provider, slotName, keyText.trim()) }
+                                                .onSuccess {
+                                                    keyText = ""; activeSlot = vault.activeName(provider).orEmpty(); slots = vault.listNamed(provider); slotName = activeSlot
+                                                    configs = configs + (provider to config.copy(hasKey = true, status = "Key saved in '$activeSlot' — validate before use", lastError = ""))
+                                                }
+                                                .onFailure { configs = configs + (provider to config.copy(status = "Could not save key slot", lastError = it.message ?: "Invalid slot name")) }
                                         }
-                                    }, enabled = keyText.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Save key") }
+                                    }, enabled = keyText.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Save key slot") }
                                     OutlinedButton(onClick = {
-                                        val key = vault.get(provider) ?: keyText.trim()
+                                        val key = keyText.trim().ifBlank { vault.get(provider).orEmpty() }
                                         if (key.isBlank()) configs = configs + (provider to config.copy(status = "Add an API key first"))
                                         else {
                                             working = true
@@ -226,7 +253,10 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                                                 working = false
                                                 if (result.isSuccess) {
                                                     val latency = result.getOrThrow().latencyMs
-                                                    if (keyText.isNotBlank()) { vault.save(provider, keyText.trim()); keyText = "" }
+                                                    if (keyText.isNotBlank()) {
+                                                        vault.saveNamed(provider, slotName, keyText.trim()); keyText = ""
+                                                        activeSlot = vault.activeName(provider).orEmpty(); slots = vault.listNamed(provider); slotName = activeSlot
+                                                    }
                                                     configs = configs + (provider to config.copy(hasKey = true, status = "Connected • ${latency} ms", lastLatencyMs = latency, lastSuccess = "Just now", lastError = ""))
                                                 } else {
                                                     val error = result.exceptionOrNull()?.message ?: "Connection failed"
@@ -240,12 +270,26 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                                     TextButton(onClick = { openUrl(provider.keyPage) }) { Text("Get API Key ↗") }
                                     Spacer(Modifier.weight(1f))
                                     TextButton(onClick = {
-                                        vault.delete(provider)
-                                        configs = configs + (provider to config.copy(hasKey = false, enabled = false, status = "Key deleted", lastError = ""))
+                                        if (activeSlot.isNotBlank()) {
+                                            vault.deleteNamed(provider, activeSlot)
+                                            slots = vault.listNamed(provider)
+                                            if (slots.isNotEmpty()) {
+                                                vault.setActiveNamed(provider, slots.first())
+                                                activeSlot = slots.first()
+                                            } else activeSlot = vault.activeName(provider).orEmpty()
+                                            slotName = activeSlot.ifBlank { "default" }
+                                        } else {
+                                            vault.deleteLegacy(provider)
+                                        }
+                                        configs = configs + (provider to config.copy(hasKey = vault.get(provider) != null, enabled = false, status = "Selected key slot deleted", lastError = ""))
                                         keyText = ""
-                                    }) { Text("Delete key", color = MaterialTheme.colorScheme.error) }
+                                    }) { Text("Delete selected key", color = MaterialTheme.colorScheme.error) }
                                 }
+                                Text("Active slot: ${activeSlot.ifBlank { "Legacy default / none" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Text("Last success: ${config.lastSuccess} • Latency: ${config.lastLatencyMs?.let { "${it} ms" } ?: "—"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if (provider.modelsUrl == null) "Key validation: use Test connection (no documented model-list endpoint)" else "Model-list validation: available", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("Streaming API availability: provider/model dependent • Raphael chat UI: non-streaming", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { openUrl(provider.docsPage) }) { Text("Official documentation ↗") }
                                 if (config.lastError.isNotBlank()) Text("Last error: ${config.lastError}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("Change priority", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
