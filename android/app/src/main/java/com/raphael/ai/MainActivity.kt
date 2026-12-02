@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -65,7 +66,7 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
     MaterialTheme(colorScheme = darkColorScheme(primary = androidx.compose.ui.graphics.Color(0xFFFF4D5A), secondary = androidx.compose.ui.graphics.Color(0xFFFFB86B), background = androidx.compose.ui.graphics.Color(0xFF090B10), surface = androidx.compose.ui.graphics.Color(0xFF151922))) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
-            topBar = { TopAppBar(title = { Column { Text("RAPHAEL 2.0", style = MaterialTheme.typography.titleLarge); Text("AI CONTROL SYSTEM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)) },
+            topBar = { TopAppBar(navigationIcon = { Icon(painter = painterResource(R.drawable.ic_raphael_logo), contentDescription = "Raphael logo", modifier = Modifier.size(42.dp)) }, title = { Column { Text("RAPHAEL 2.0", style = MaterialTheme.typography.titleLarge); Text("AI CONTROL SYSTEM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)) },
             bottomBar = { NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Default.Chat, null) }, label = { Text("Chat") })
                 NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Default.Key, null) }, label = { Text("API Center") })
