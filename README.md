@@ -22,5 +22,12 @@ Official docs: https://apinex.bond/developers/models/chat
 ## Build
 Open android/ in Android Studio or run `gradle -p android :app:assembleDebug`. CI uses JDK 17, Android SDK and Gradle 8.11.1.
 
-## Status
-This is an incremental implementation, not a claim that every provider has been live-tested. Streaming, named multiple-key slots per provider, full drag-reorder UI and real account-backed validation remain follow-up work. See [API architecture](docs/API_ARCHITECTURE.md).
+## Current implementation status
+- Encrypted named-key storage primitives and persisted provider diagnostics are implemented.
+- The visible UI still uses one active/default key per provider; named-key selection and management controls are not yet wired.
+- Chat currently uses non-streaming responses.
+- Provider order uses accessible up/down controls, not drag-and-drop.
+- Real credential-backed validation is not performed by CI. Validate each provider from the app using your own key.
+- Provider identity chips are initials, not official brand artwork.
+
+See [API architecture](docs/API_ARCHITECTURE.md) and [API feature checklist](docs/API_FEATURE_CHECKLIST.md).
