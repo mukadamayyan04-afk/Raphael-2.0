@@ -42,7 +42,7 @@ class ProviderClient {
             else -> JSONObject().put("model", model).put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         }
         val url = when (provider.kind) {
-            Provider.Kind.GEMINI -> "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + apiKey
+            Provider.Kind.GEMINI -> "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
             Provider.Kind.ANTHROPIC -> "https://api.anthropic.com/v1/messages"
             else -> provider.modelsUrl.removeSuffix("/models").removeSuffix("/chat/completions") + "/chat/completions"
         }
@@ -58,7 +58,7 @@ class ProviderClient {
         }
     }
     private fun Request.Builder.auth(provider: Provider, key: String): Request.Builder = when (provider.kind) {
-        Provider.Kind.GEMINI -> this
+        Provider.Kind.GEMINI -> addHeader("x-goog-api-key", key)
         Provider.Kind.ANTHROPIC -> addHeader("x-api-key", key).addHeader("anthropic-version", "2023-06-01")
         else -> addHeader("Authorization", "Bearer " + key)
     }
