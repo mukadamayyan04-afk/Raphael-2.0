@@ -39,30 +39,34 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
     val client = remember { ProviderClient() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val settings = remember { context.getSharedPreferences("raphael_provider_settings", android.content.Context.MODE_PRIVATE) }
     var tab by remember { mutableIntStateOf(0) }
     var configs by remember { mutableStateOf(Provider.entries.associateWith { p ->
-        val saved = context.getSharedPreferences("raphael_provider_settings", android.content.Context.MODE_PRIVATE)
         val hasKey = vault.get(p) != null
         ProviderConfig(
-            enabled = saved.getBoolean(p.name + ".enabled", false),
-            model = saved.getString(p.name + ".model", p.defaultModel) ?: p.defaultModel,
+            enabled = settings.getBoolean(p.name + ".enabled", false),
+            model = settings.getString(p.name + ".model", p.defaultModel) ?: p.defaultModel,
             hasKey = hasKey,
-            status = if (hasKey) "Key saved — not tested" else "Not configured"
+            status = if (hasKey) "Key saved — not tested" else "Not configured",
+            priority = settings.getInt(p.name + ".priority", p.ordinal)
         )
     }) }
     LaunchedEffect(configs) {
-        val saved = context.getSharedPreferences("raphael_provider_settings", android.content.Context.MODE_PRIVATE).edit()
+        val edit = settings.edit()
         configs.forEach { (provider, config) ->
-            saved.putBoolean(provider.name + ".enabled", config.enabled)
-            saved.putString(provider.name + ".model", config.model)
+            edit.putBoolean(provider.name + ".enabled", config.enabled)
+            edit.putString(provider.name + ".model", config.model)
+            edit.putInt(provider.name + ".priority", config.priority)
         }
-        saved.apply()
+        edit.apply()
     }
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("Raphael 2.0 is ready. Configure an AI provider to start.") }
     var busy by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(Provider.GEMINI) }
+    var onlySelected by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
+
     MaterialTheme(colorScheme = darkColorScheme(primary = androidx.compose.ui.graphics.Color(0xFFFF4D5A), secondary = androidx.compose.ui.graphics.Color(0xFFFFB86B), background = androidx.compose.ui.graphics.Color(0xFF090B10), surface = androidx.compose.ui.graphics.Color(0xFF151922))) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -82,7 +86,7 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Route through", modifier = Modifier.weight(1f))
+                        Text("Provider", modifier = Modifier.weight(1f))
                         var expanded by remember { mutableStateOf(false) }
                         ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
                             OutlinedTextField(value = selected.title, onValueChange = {}, readOnly = true, modifier = Modifier.menuAnchor().width(190.dp), trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) })
@@ -91,6 +95,10 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                             }
                         }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Provider-only mode (no fallback)", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = onlySelected, onCheckedChange = { onlySelected = it })
+                    }
                     Spacer(Modifier.weight(1f))
                     OutlinedTextField(value = prompt, onValueChange = { prompt = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text("Message Raphael…") }, minLines = 2, maxLines = 5)
                     Button(onClick = {
@@ -98,17 +106,37 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                         if (text.isEmpty() || busy) return@Button
                         busy = true; notice = "Sending…"
                         scope.launch {
-                            val candidates = if (configs[selected]?.enabled == true) listOf(selected) + Provider.entries.filter { it != selected && configs[it]?.enabled == true } else Provider.entries.filter { configs[it]?.enabled == true }
-                            var result: String? = null
-                            var last = "No enabled provider with a saved API key. Open API Center."
+                            val enabled = configs.filterValues { it.enabled }.keys.sortedBy { configs[it]?.priority ?: it.ordinal }
+                            val candidates = if (onlySelected) listOf(selected).filter { configs[it]?.enabled == true } else {
+                                (listOf(selected) + enabled.filter { it != selected }).distinct()
+                            }
+                            var response: ProviderResult? = null
+                            var used: Provider? = null
+                            var last = if (candidates.isEmpty()) "Selected provider is disabled. Enable it in API Center." else "No enabled provider with a saved API key."
                             for (p in candidates) {
                                 val key = vault.get(p) ?: continue
                                 try {
-                                    result = client.chat(p, key, configs[p]?.model.orEmpty(), text)
-                                    selected = p; notice = "Answered by " + p.title; break
-                                } catch (e: Exception) { last = p.title + ": " + (e.message ?: "Request failed") }
+                                    response = client.chat(p, key, configs[p]?.model.orEmpty(), text)
+                                    used = p
+                                    break
+                                } catch (e: Exception) {
+                                    last = p.title + ": " + (e.message ?: "Request failed")
+                                    configs = configs + (p to (configs[p] ?: ProviderConfig(model = p.defaultModel)).copy(status = "Error", lastError = last))
+                                    if (onlySelected) break
+                                }
                             }
-                            answer = result ?: last; busy = false; prompt = ""
+                            if (response != null && used != null) {
+                                answer = response!!.text
+                                val p = used!!
+                                val old = configs[p] ?: ProviderConfig(model = p.defaultModel)
+                                configs = configs + (p to old.copy(status = "Connected", lastLatencyMs = response!!.latencyMs, lastSuccess = "Just now", lastError = ""))
+                                selected = p
+                                notice = "Answered by ${p.title} • ${response!!.latencyMs} ms"
+                            } else {
+                                answer = last
+                                notice = if (onlySelected) "Provider-only mode: fallback was not used." else "All eligible providers failed or had no saved key."
+                            }
+                            busy = false; prompt = ""
                         }
                     }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
                         if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Send, null)
@@ -119,52 +147,121 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                 LazyColumn(Modifier.fillMaxSize().padding(pad).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 24.dp, top = 8.dp)) {
                     item {
                         Text("PROVIDER CONTROL CENTER", style = MaterialTheme.typography.titleMedium)
-                        Text("Each provider has its own key, model and connection test.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Independent keys, model IDs, validation and connection tests.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    items(Provider.entries.toList(), key = { it.name }) { provider ->
+                    items(Provider.entries.sortedBy { configs[it]?.priority ?: it.ordinal }, key = { it.name }) { provider ->
                         var keyText by remember(provider) { mutableStateOf("") }
                         var reveal by remember(provider) { mutableStateOf(false) }
+                        var models by remember(provider) { mutableStateOf(emptyList<String>()) }
+                        var modelMenu by remember(provider) { mutableStateOf(false) }
+                        var working by remember(provider) { mutableStateOf(false) }
                         val config = configs[provider] ?: ProviderConfig(model = provider.defaultModel)
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(18.dp)) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(provider.title, style = MaterialTheme.typography.titleMedium)
-                                        Text(config.status, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Priority ${config.priority + 1} • ${if (config.hasKey) "Key saved" else "Key missing"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(config.status, style = MaterialTheme.typography.labelSmall, color = if (config.lastError.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
                                     }
-                                    Switch(checked = config.enabled, onCheckedChange = { on -> configs = configs + (provider to config.copy(enabled = on, status = if (on) config.status else "Disabled")) })
+                                    Switch(checked = config.enabled, onCheckedChange = { on -> configs = configs + (provider to config.copy(enabled = on, status = if (on) "Enabled" else "Disabled")) })
                                 }
                                 OutlinedTextField(value = keyText, onValueChange = { keyText = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (config.hasKey) "Replace saved API key" else "API key") }, visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), trailingIcon = { IconButton(onClick = { reveal = !reveal }) { Icon(if (reveal) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Show or hide key") } })
-                                OutlinedTextField(value = config.model, onValueChange = { configs = configs + (provider to config.copy(model = it)) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Model ID") }, placeholder = { Text("Enter model ID") })
+                                OutlinedTextField(value = config.model, onValueChange = { configs = configs + (provider to config.copy(model = it)) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Selected model ID") }, placeholder = { Text("Load models or enter documented ID") })
+                                Box {
+                                    OutlinedButton(onClick = {
+                                        val key = vault.get(provider) ?: keyText.trim()
+                                        if (key.isBlank()) configs = configs + (provider to config.copy(status = "Add an API key first"))
+                                        else {
+                                            working = true
+                                            scope.launch {
+                                                val result = runCatching { client.validate(provider, key) }
+                                                working = false
+                                                if (result.isSuccess) {
+                                                    models = result.getOrDefault(emptyList())
+                                                    configs = configs + (provider to config.copy(hasKey = vault.get(provider) != null || keyText.isNotBlank(), status = "Key accepted • ${models.size} model(s) available", lastError = ""))
+                                                    if (models.isNotEmpty()) modelMenu = true
+                                                } else {
+                                                    val error = result.exceptionOrNull()?.message ?: "Validation failed"
+                                                    configs = configs + (provider to config.copy(status = "Validation failed", lastError = error))
+                                                }
+                                            }
+                                        }
+                                    }, enabled = !working) { Text(if (working) "Checking…" else "Validate key / Load models") }
+                                    DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
+                                        models.take(60).forEach { id ->
+                                            DropdownMenuItem(text = { Text(id) }, onClick = {
+                                                configs = configs + (provider to config.copy(model = id))
+                                                modelMenu = false
+                                            })
+                                        }
+                                    }
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Button(onClick = {
                                         if (keyText.isNotBlank()) {
                                             vault.save(provider, keyText.trim()); keyText = ""
-                                            configs = configs + (provider to config.copy(hasKey = true, status = "Key saved — not tested"))
+                                            configs = configs + (provider to config.copy(hasKey = true, status = "Key saved — validate before use", lastError = ""))
                                         }
                                     }, enabled = keyText.isNotBlank(), modifier = Modifier.weight(1f)) { Text("Save key") }
                                     OutlinedButton(onClick = {
                                         val key = vault.get(provider) ?: keyText.trim()
                                         if (key.isBlank()) configs = configs + (provider to config.copy(status = "Add an API key first"))
                                         else {
-                                            configs = configs + (provider to config.copy(status = "Testing…"))
+                                            working = true
                                             scope.launch {
-                                                val state = runCatching { client.test(provider, key) }
-                                                if (state.isSuccess && keyText.isNotBlank()) { vault.save(provider, keyText.trim()); keyText = "" }
-                                                configs = configs + (provider to config.copy(hasKey = vault.get(provider) != null, status = state.getOrElse { "Error: " + (it.message ?: "Connection failed") }))
+                                                val result = runCatching { client.test(provider, key, config.model) }
+                                                working = false
+                                                if (result.isSuccess) {
+                                                    val latency = result.getOrThrow().latencyMs
+                                                    if (keyText.isNotBlank()) { vault.save(provider, keyText.trim()); keyText = "" }
+                                                    configs = configs + (provider to config.copy(hasKey = true, status = "Connected • ${latency} ms", lastLatencyMs = latency, lastSuccess = "Just now", lastError = ""))
+                                                } else {
+                                                    val error = result.exceptionOrNull()?.message ?: "Connection failed"
+                                                    configs = configs + (provider to config.copy(status = "Connection failed", lastError = error))
+                                                }
                                             }
                                         }
-                                    }, modifier = Modifier.weight(1f)) { Text("Test") }
+                                    }, enabled = !working, modifier = Modifier.weight(1f)) { Text("Test connection") }
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     TextButton(onClick = { openUrl(provider.keyPage) }) { Text("Get API Key ↗") }
                                     Spacer(Modifier.weight(1f))
-                                    TextButton(onClick = { vault.delete(provider); configs = configs + (provider to config.copy(hasKey = false, enabled = false, status = "Key deleted")); keyText = "" }) { Text("Delete key", color = MaterialTheme.colorScheme.error) }
+                                    TextButton(onClick = {
+                                        vault.delete(provider)
+                                        configs = configs + (provider to config.copy(hasKey = false, enabled = false, status = "Key deleted", lastError = ""))
+                                        keyText = ""
+                                    }) { Text("Delete key", color = MaterialTheme.colorScheme.error) }
+                                }
+                                Text("Last success: ${config.lastSuccess} • Latency: ${config.lastLatencyMs?.let { "${it} ms" } ?: "—"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (config.lastError.isNotBlank()) Text("Last error: ${config.lastError}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Change priority", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = {
+                                        val ordered = Provider.entries.sortedBy { configs[it]?.priority ?: it.ordinal }
+                                        val index = ordered.indexOf(provider)
+                                        if (index > 0) {
+                                            val other = ordered[index - 1]
+                                            val a = configs[provider] ?: config
+                                            val b = configs[other] ?: ProviderConfig(model = other.defaultModel)
+                                            configs = configs + (provider to a.copy(priority = b.priority)) + (other to b.copy(priority = a.priority))
+                                        }
+                                    }) { Icon(Icons.Default.KeyboardArrowUp, "Move provider up") }
+                                    IconButton(onClick = {
+                                        val ordered = Provider.entries.sortedBy { configs[it]?.priority ?: it.ordinal }
+                                        val index = ordered.indexOf(provider)
+                                        if (index in 0 until ordered.lastIndex) {
+                                            val other = ordered[index + 1]
+                                            val a = configs[provider] ?: config
+                                            val b = configs[other] ?: ProviderConfig(model = other.defaultModel)
+                                            configs = configs + (provider to a.copy(priority = b.priority)) + (other to b.copy(priority = a.priority))
+                                        }
+                                    }) { Icon(Icons.Default.KeyboardArrowDown, "Move provider down") }
                                 }
                             }
                         }
                     }
-                    item { Text("Routing order: Gemini → OpenAI → OpenRouter → Groq → Claude → Mistral → DeepSeek → Perplexity → Hugging Face → Apinex", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    item { Text("Default order: Gemini → OpenAI → OpenRouter → Groq → Claude → Mistral → DeepSeek → Perplexity → Hugging Face → Apinex", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
         }
