@@ -13,4 +13,9 @@
 - [ ] Multiple named API-key slots per provider
 - [ ] User-driven drag-and-drop priority ordering
 - [ ] Automated adapter contract tests with mocked provider responses
-- [ ] Persisted per-provider latency, last-success and last-error diagnostics
+- [x] Persisted per-provider latency, last-success and last-error diagnostics
+- [x] Encrypted named API-key slot storage primitives per provider (legacy default key remains supported)
+- [x] Provider identity chips in the control center
+- [ ] UI for selecting, renaming and deleting named key slots
+- [ ] Streaming transport and incremental streaming UI
+- [ ] Full drag-and-drop priority ordering
