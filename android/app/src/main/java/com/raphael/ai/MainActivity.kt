@@ -47,8 +47,11 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
             enabled = settings.getBoolean(p.name + ".enabled", false),
             model = settings.getString(p.name + ".model", p.defaultModel) ?: p.defaultModel,
             hasKey = hasKey,
-            status = if (hasKey) "Key saved — not tested" else "Not configured",
-            priority = settings.getInt(p.name + ".priority", p.ordinal)
+            status = settings.getString(p.name + ".status", if (hasKey) "Key saved — not tested" else "Not configured") ?: "Not configured",
+            priority = settings.getInt(p.name + ".priority", p.ordinal),
+            lastLatencyMs = if (settings.contains(p.name + ".latency")) settings.getLong(p.name + ".latency", 0L) else null,
+            lastSuccess = settings.getString(p.name + ".lastSuccess", "Never") ?: "Never",
+            lastError = settings.getString(p.name + ".lastError", "") ?: ""
         )
     }) }
     LaunchedEffect(configs) {
@@ -57,6 +60,10 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
             edit.putBoolean(provider.name + ".enabled", config.enabled)
             edit.putString(provider.name + ".model", config.model)
             edit.putInt(provider.name + ".priority", config.priority)
+            edit.putString(provider.name + ".status", config.status)
+            config.lastLatencyMs?.let { edit.putLong(provider.name + ".latency", it) } ?: edit.remove(provider.name + ".latency")
+            edit.putString(provider.name + ".lastSuccess", config.lastSuccess)
+            edit.putString(provider.name + ".lastError", config.lastError)
         }
         edit.apply()
     }
@@ -160,8 +167,13 @@ private fun RaphaelApp(vault: SecureKeyStore, openUrl: (String) -> Unit) {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(provider.title, style = MaterialTheme.typography.titleMedium)
-                                        Text("Priority ${config.priority + 1} • ${if (config.hasKey) "Key saved" else "Key missing"}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Surface(shape = RoundedCornerShape(9.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)) {
+                                                Text(provider.name.take(2), modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                                            }
+                                            Text(provider.title, style = MaterialTheme.typography.titleMedium)
+                                        }
+                                        Text("Priority ${config.priority + 1} • ${if (config.hasKey) "Key saved" else "Key missing"} • ${vault.listNamed(provider).size} extra key slot(s)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Text(config.status, style = MaterialTheme.typography.labelSmall, color = if (config.lastError.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
                                     }
                                     Switch(checked = config.enabled, onCheckedChange = { on -> configs = configs + (provider to config.copy(enabled = on, status = if (on) "Enabled" else "Disabled")) })
